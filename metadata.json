@@ -1,0 +1,8 @@
+{
+  "name": "Seola AI | سيولة الذكاء الاصطناعي",
+  "description": "Autonomous SME Liquidity & Credit Guard Agent for National Bank of Oman (NBO) and Muzn Islamic Banking — OMR precision cashflow orchestration, dual human oversight, and SHA-256 immutable auditability.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,329 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-heading-ar: 'Cairo', 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-body-ar: 'Tajawal', 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-sans-en: 'Plus Jakarta Sans', 'Cairo', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --canvas-day: #F4F7FB;
+    --canvas-night: #061124;
+    --nbo-blue: #0F52BA;
+    --nbo-blue-hover: #0B4F9F;
+    --nbo-green: #008751;
+    --nbo-crimson: #D91E2A;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  html[dir="rtl"] body {
+    font-family: var(--font-body-ar);
+  }
+
+  html[dir="rtl"] h1,
+  html[dir="rtl"] h2,
+  html[dir="rtl"] h3,
+  html[dir="rtl"] h4,
+  html[dir="rtl"] h5,
+  html[dir="rtl"] h6,
+  html[dir="rtl"] button,
+  html[dir="rtl"] nav a {
+    font-family: var(--font-heading-ar);
+  }
+
+  html[dir="ltr"] body {
+    font-family: var(--font-sans-en);
+  }
+
+  /* Strict Arabic RTL ligature & diacritic protection */
+  html[dir="rtl"] *:not(.font-mono) {
+    letter-spacing: 0 !important;
+  }
+
+  html[dir="rtl"] h1,
+  html[dir="rtl"] h2,
+  html[dir="rtl"] h3,
+  html[dir="rtl"] h4,
+  html[dir="rtl"] h5,
+  html[dir="rtl"] h6 {
+    line-height: 1.42;
+  }
+
+  html[dir="rtl"] p {
+    line-height: 1.85;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+
+  button,
+  a,
+  select,
+  input,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+}
+
+/* Liquid Glass Navigation & Surfaces (NBO Royal Blue + Deep Navy) */
+.gl-nav-glass {
+  position: relative;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(15, 82, 186, 0.14);
+  box-shadow:
+    0 20px 48px -14px rgba(10, 25, 47, 0.09),
+    inset 0 1.5px 1.5px 0 rgba(255, 255, 255, 0.96);
+}
+
+.dark .gl-nav-glass {
+  background: rgba(12, 29, 58, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 20px 48px -12px rgba(0, 0, 0, 0.6),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.gl-glass-panel {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border: 1px solid rgba(15, 82, 186, 0.14);
+  box-shadow:
+    0 18px 42px -18px rgba(10, 25, 47, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.dark .gl-glass-panel {
+  background: rgba(12, 29, 58, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 24px 48px -20px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.gl-glass-sheen {
+  position: absolute;
+  inset-inline: 1.25rem;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.95),
+    transparent
+  );
+  pointer-events: none;
+}
+
+.dark .gl-glass-sheen {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(147, 197, 253, 0.25),
+    transparent
+  );
+}
+
+/* Sliding NBO Royal Blue Pill */
+.gl-liquid-bubble {
+  background: #0F52BA;
+  border-radius: 9999px;
+  transition: transform 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    width 420ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 200ms ease;
+  box-shadow: 0 8px 20px -6px rgba(15, 82, 186, 0.45);
+}
+
+.dark .gl-liquid-bubble {
+  background: #1A66D6;
+  box-shadow: 0 8px 20px -6px rgba(26, 102, 214, 0.55);
+}
+
+/* Interactive Cards & Diagonal Sheen */
+.anim-card {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms ease;
+}
+
+.anim-card:hover {
+  transform: translateY(-4px);
+}
+
+.anim-card .anim-icon-box {
+  transition: transform 320ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.anim-card:hover .anim-icon-box {
+  transform: scale(1.08) rotate(-3deg);
+}
+
+.card-sheen-wrapper::after {
+  content: "";
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(
+    60deg,
+    transparent 40%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 60%
+  );
+  transform: translateX(-110%) rotate(25deg);
+  transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.dark .card-sheen-wrapper::after {
+  background: linear-gradient(
+    60deg,
+    transparent 40%,
+    rgba(255, 255, 255, 0.08) 50%,
+    transparent 60%
+  );
+}
+
+.card-sheen-wrapper:hover::after {
+  transform: translateX(110%) rotate(25deg);
+}
+
+/* Living Ambient Aurora Mesh (NBO Blue / Oman Green / Subtle Crimson Tint) */
+@keyframes meshBreathA {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale3d(0.96, 0.96, 1);
+    opacity: 0.16;
+  }
+  50% {
+    transform: translate3d(2%, -1.5%, 0) scale3d(1.05, 1.05, 1);
+    opacity: 0.25;
+  }
+}
+
+@keyframes meshBreathB {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale3d(1.03, 1.03, 1);
+    opacity: 0.15;
+  }
+  50% {
+    transform: translate3d(-2%, 2%, 0) scale3d(0.96, 0.96, 1);
+    opacity: 0.24;
+  }
+}
+
+.mesh-orb-a {
+  animation: meshBreathA 9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.mesh-orb-b {
+  animation: meshBreathB 10s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Mobile & Reduced Motion Optimization */
+@media (max-width: 767px) {
+  .gl-nav-glass {
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+  }
+  .gl-glass-panel {
+    backdrop-filter: blur(14px) saturate(135%);
+    -webkit-backdrop-filter: blur(14px) saturate(135%);
+  }
+  .mesh-orb-mobile-hide {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #0A192F !important;
+  }
+}
+
+/* SeolaCopilot NBO Shimmer Action Button & DOM Spotlight Ring */
+.gl-shimmer-iridescent-action-btn {
+  position: relative;
+  overflow: hidden;
+  background: #0F52BA;
+  color: #ffffff;
+  transition: background-color 200ms ease, transform 180ms ease, box-shadow 200ms ease;
+}
+
+.gl-shimmer-iridescent-action-btn:hover {
+  background: #0B4F9F;
+  box-shadow: 0 8px 20px rgba(15, 82, 186, 0.32);
+}
+
+.gl-shimmer-iridescent-action-btn::after {
+  content: "";
+  position: absolute;
+  top: -20%;
+  bottom: -20%;
+  left: -40%;
+  width: 38%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.42),
+    transparent
+  );
+  transform: skewX(-20deg) translateX(-180%);
+  transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.gl-shimmer-iridescent-action-btn:hover::after {
+  transform: skewX(-20deg) translateX(460%);
+}
+
+.seola-spotlight-ring {
+  position: relative;
+  z-index: 40;
+  border-radius: 1.5rem;
+  box-shadow:
+    0 0 0 4px #0F52BA,
+    0 0 0 8px rgba(255, 255, 255, 0.9),
+    0 0 50px rgba(15, 82, 186, 0.55) !important;
+  transition: box-shadow 300ms ease;
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
