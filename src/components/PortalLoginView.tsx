@@ -30,12 +30,14 @@ interface PortalLoginViewProps {
     workspaces: Record<string, CompanyWorkspaceState>
   ) => void;
   onOpenOnboardingCopilot: () => void;
+  onStartCopilotPath?: (path: 'new_customer' | 'live_demo') => void;
 }
 
 export function PortalLoginView({
   locale,
   onAuthenticated,
   onOpenOnboardingCopilot,
+  onStartCopilotPath,
 }: PortalLoginViewProps) {
   const t = getCopy(locale).login;
   const isRtl = locale === 'ar';
@@ -81,7 +83,10 @@ export function PortalLoginView({
 
   const isSeededCr = crInput.trim() === '1482910' || crInput.trim() === '2094418';
 
-  const handleLogin = async (mode: 'sme' | 'bank' | 'dual') => {
+  const handleLoginWithIdentifier = async (
+    mode: 'sme' | 'bank' | 'dual',
+    identifierOverride?: string
+  ) => {
     setErrorMsg(null);
     setLoading(true);
     try {
@@ -90,7 +95,8 @@ export function PortalLoginView({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode,
-          identifier: mode === 'bank' ? officerId.trim() : crInput.trim(),
+          identifier:
+            identifierOverride ?? (mode === 'bank' ? officerId.trim() : crInput.trim()),
           pin: mode === 'sme' && smePin.trim() ? smePin.trim() : undefined,
         }),
       });
@@ -111,6 +117,9 @@ export function PortalLoginView({
       setLoading(false);
     }
   };
+
+  const handleLogin = (mode: 'sme' | 'bank' | 'dual') =>
+    handleLoginWithIdentifier(mode);
 
   const handleRegister = async (e: FormEvent) => {
     e.preventDefault();
@@ -165,21 +174,72 @@ export function PortalLoginView({
             {t.subtitle}
           </p>
 
-          <div className="pt-2 flex justify-center">
-            <button
-              type="button"
-              onClick={onOpenOnboardingCopilot}
-              data-testid="login-start-with-ai-btn"
-              className="gl-shimmer-iridescent-action-btn inline-flex items-center gap-2 px-6 py-3 rounded-2xl text-xs sm:text-sm font-extrabold shadow-lg shadow-[#0F52BA]/25 cursor-pointer"
-              style={{ background: 'linear-gradient(135deg, #008751, #0F52BA)' }}
-            >
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>
-                {locale === 'ar'
-                  ? 'ابدأ بثوانٍ مع وكيل الذكاء الاصطناعي'
-                  : 'Start in Seconds with AI Agent'}
-              </span>
-            </button>
+          {/* Two-Path Welcome & Interactive Choice Cards */}
+          <div className="pt-4 space-y-3 text-start">
+            <div className="text-center text-sm sm:text-base font-extrabold text-[#0A192F] dark:text-white">
+              {locale === 'ar'
+                ? 'أهلاً بك في Seola AI من بنك عُمان الوطني! كيف تود البدء اليوم؟'
+                : 'Welcome to Seola AI by National Bank of Oman! How would you like to start today?'}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onStartCopilotPath) {
+                    onStartCopilotPath('new_customer');
+                  } else {
+                    onOpenOnboardingCopilot();
+                  }
+                }}
+                data-testid="login-choice-new-customer"
+                className="text-start rounded-2xl p-4 sm:p-5 bg-gradient-to-br from-[#0F52BA] to-[#1A66D6] text-white shadow-lg shadow-[#0F52BA]/25 hover:brightness-105 transition-all cursor-pointer active:scale-[0.99]"
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-white/20 text-white">
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    <span>{locale === 'ar' ? 'المسار الأول · عميل جديد' : 'Path 1 · New SME'}</span>
+                  </span>
+                  <ArrowIcon className="w-4 h-4 text-white/90 shrink-0" />
+                </div>
+                <div className="text-sm sm:text-base font-black leading-snug">
+                  {locale === 'ar'
+                    ? 'أنا عميل جديد (تسجيل منشأتي من الصفر)'
+                    : 'New Customer (Register My Company from Scratch)'}
+                </div>
+                <p className="mt-1.5 text-xs text-blue-50 leading-relaxed">
+                  {locale === 'ar'
+                    ? 'إنشاء ملف شركة جديد خطوة بخطوة وحفظه في قاعدة البيانات.'
+                    : 'Create a brand-new company profile step-by-step and save it to the database.'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleLoginWithIdentifier('dual', '1482910')}
+                data-testid="login-choice-live-demo"
+                className="text-start rounded-2xl p-4 sm:p-5 border-2 border-[#008751] bg-[#ECFDF5] dark:bg-[#052E1F]/85 text-[#0A192F] dark:text-white hover:bg-[#D1FAE5] dark:hover:bg-[#064E3B] shadow-md shadow-[#008751]/15 transition-all cursor-pointer active:scale-[0.99] disabled:opacity-60"
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-black px-2.5 py-0.5 rounded-full bg-[#008751] text-white">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{locale === 'ar' ? 'المسار الثاني · Live Demo' : 'Path 2 · Live Demo'}</span>
+                  </span>
+                  <ArrowIcon className="w-4 h-4 text-[#008751] dark:text-emerald-300 shrink-0" />
+                </div>
+                <div className="text-sm sm:text-base font-black leading-snug">
+                  {locale === 'ar'
+                    ? 'تجربة الديمو الكاملة (استعراض آلية الوكيل)'
+                    : 'Full Live Demo Mode (Agentic Workflow)'}
+                </div>
+                <p className="mt-1.5 text-xs text-[#065F46] dark:text-emerald-200 leading-relaxed">
+                  {locale === 'ar'
+                    ? 'دخول فوري بسيناريو واقعي جاهز لمشاهدة الرصد الذاتي والاعتماد المزدوج.'
+                    : 'Instant access with a pre-configured scenario to watch autonomous monitoring & dual approval.'}
+                </p>
+              </button>
+            </div>
           </div>
         </div>
 

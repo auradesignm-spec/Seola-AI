@@ -30,12 +30,14 @@ import type {
   AgentTaskResolution,
   CashflowItem,
   CompanyGuardrails,
+  CompanyRecordPatch,
   CompanyWorkspaceState,
   Locale,
   WorkspaceTab,
 } from '../../types/seola';
 import { getCopy } from '../../data/i18n';
 import { computeAgentAlertSummary, type AgentToastMessage } from '../../engine/agentAlerts';
+import { buildCompanyRecordFromWorkspace } from '../../engine/companyRecordSync';
 import {
   buildAgentProposal,
   computeLiquidityForecast,
@@ -44,6 +46,8 @@ import {
 import { CommandBarAlerts } from './CommandBarAlerts';
 import { AgentToastStack } from './AgentToastStack';
 import { SmartInputModal } from './SmartInputModal';
+import { QuickEditProfileModal, type QuickEditSection } from './QuickEditProfileModal';
+import { LiquidityChartsPanel } from './LiquidityChartsPanel';
 
 interface WorkspaceAppProps {
   locale: Locale;
@@ -54,6 +58,8 @@ interface WorkspaceAppProps {
   onSelectCompany: (id: string) => void;
   onChangeTab: (tab: WorkspaceTab) => void;
   onRunAgent: () => Promise<void>;
+  onApproveBundle: () => Promise<void>;
+  onUpdateCompanyRecord: (patch: CompanyRecordPatch) => Promise<void>;
   onSyncCoreFeed: () => Promise<void>;
   onApprove: (role: 'owner' | 'bank_officer') => Promise<void>;
   onSimulatePayment: (itemId: string) => Promise<void>;
@@ -76,7 +82,8 @@ export function WorkspaceApp({
   activeTab,
   onSelectCompany,
   onChangeTab,
-  onRunAgent,
+  onApproveBundle,
+  onUpdateCompanyRecord,
   onSyncCoreFeed,
   onApprove,
   onSimulatePayment,
@@ -93,15 +100,19 @@ export function WorkspaceApp({
   const t = getCopy(locale).workspace;
   const activeWorkspace = workspaces[activeCompanyId];
 
-  const [isRunning, setIsRunning] = useState(false);
-  const [activeStepIdx, setActiveStepIdx] = useState<number | null>(null);
+  const [isExecutingBundle, setIsExecutingBundle] = useState(false);
+  const [executionStep, setExecutionStep] = useState<number>(0);
   const [isResetting, setIsResetting] = useState(false);
   const [approvingRole, setApprovingRole] = useState<'owner' | 'bank_officer' | null>(null);
   const [isReconciling, setIsReconciling] = useState(false);
   const [isSmartModalOpen, setIsSmartModalOpen] = useState(false);
+  const [quickEditOpen, setQuickEditOpen] = useState(false);
+  const [quickEditSection, setQuickEditSection] = useState<QuickEditSection>('payroll_fixed');
   const [governanceOpen, setGovernanceOpen] = useState(false);
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [editingSettlementId, setEditingSettlementId] = useState<string | null>(null);
+  const [settlementDateDraft, setSettlementDateDraft] = useState<string>('');
 
   const navigateToZone = (zone: WorkspaceTab) => {
     onChangeTab(zone);
@@ -130,6 +141,7 @@ export function WorkspaceApp({
   if (!activeWorkspace || !alertSummary) return null;
 
   const { company, guardrails, items, proposal, auditLogs } = activeWorkspace;
+  const companyRecord = buildCompanyRecordFromWorkspace(activeWorkspace);
   const forecast = computeLiquidityForecast(company, items, 15);
   const previewProposal = proposal || buildAgentProposal(company, guardrails, items);
 
@@ -145,6 +157,11 @@ export function WorkspaceApp({
 
   const coverageRatioNum = previewProposal.invoiceCoverageRatioPct;
 
+  const isBundleApproved = Boolean(
+    activeWorkspace.bundleApprovedAt ||
+      (proposal && proposal.ownerStatus !== 'PENDING')
+  );
+
   const hasAutoRepaid =
     company.activeLoanOmr === 0 &&
     proposal?.ownerStatus === 'EXECUTED' &&
@@ -153,16 +170,20 @@ export function WorkspaceApp({
   const isFullySecured =
     forecast.rawDeficitOmr === 0 || proposal?.ownerStatus === 'EXECUTED';
 
-  const handleAutoResolve = async () => {
-    setIsRunning(true);
-    setActiveStepIdx(0);
-    await new Promise((r) => setTimeout(r, 140));
-    setActiveStepIdx(1);
-    await new Promise((r) => setTimeout(r, 140));
-    setActiveStepIdx(2);
-    await onRunAgent();
-    setIsRunning(false);
-    setActiveStepIdx(null);
+  const openQuickEdit = (section: QuickEditSection) => {
+    setQuickEditSection(section);
+    setQuickEditOpen(true);
+  };
+
+  const handleApproveAndExecuteBundle = async () => {
+    setIsExecutingBundle(true);
+    setExecutionStep(1);
+    await new Promise((r) => setTimeout(r, 180));
+    setExecutionStep(2);
+    await new Promise((r) => setTimeout(r, 180));
+    setExecutionStep(3);
+    await onApproveBundle();
+    setIsExecutingBundle(false);
   };
 
   const handleResetDemo = async () => {
@@ -307,6 +328,7 @@ export function WorkspaceApp({
       >
         {/* Card 1: Live NBO Balance */}
         <div
+          id="kpi-balance-card"
           data-testid="kpi-live-balance"
           className="gl-glass-panel rounded-3xl p-5 flex flex-col justify-between gap-3 border border-[#BFDBFE] dark:border-[#1D4ED8]/40"
         >
@@ -334,26 +356,47 @@ export function WorkspaceApp({
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-bold">
+          <p className="text-[11px] leading-relaxed text-[#334155] dark:text-slate-300 bg-[#F4F7FB] dark:bg-[#061124] rounded-xl px-3 py-2 border border-slate-200/70 dark:border-white/10">
+            {locale === 'ar'
+              ? company.activeLoanOmr > 0
+                ? 'تم تعزيز الرصيد بجسر تمويلي مؤقت، وسيُسترد تلقائياً عند سداد أي عميل.'
+                : 'رصيدك التشغيلي الفوري في بنك عمان الوطني قبل خصم التزامات الـ 15 يوماً القادمة.'
+              : company.activeLoanOmr > 0
+              ? 'Balance reinforced by active bridge facility; auto-swept upon client invoice payment.'
+              : 'Live NBO operating cash available before deducting 15-day obligations.'}
+          </p>
+
+          <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-bold gap-2">
             <span className="text-[#64748B] dark:text-slate-400">
               {locale === 'ar' ? 'الجسر التمويلي النشط:' : 'Active Bridge Loan:'}
             </span>
-            <span
-              data-testid="kpi-active-loan-value"
-              dir="ltr"
-              className={`font-mono font-black tabular-nums ${
-                company.activeLoanOmr > 0
-                  ? 'text-[#0F52BA] dark:text-blue-300'
-                  : 'text-[#008751] dark:text-emerald-300'
-              }`}
-            >
-              {formatOmr(company.activeLoanOmr)}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                data-testid="kpi-active-loan-value"
+                dir="ltr"
+                className={`font-mono font-black tabular-nums ${
+                  company.activeLoanOmr > 0
+                    ? 'text-[#0F52BA] dark:text-blue-300'
+                    : 'text-[#008751] dark:text-emerald-300'
+                }`}
+              >
+                {formatOmr(company.activeLoanOmr)}
+              </span>
+              <button
+                type="button"
+                onClick={() => openQuickEdit('banking_guardrails')}
+                data-testid="quick-edit-banking-btn"
+                className="px-2 py-0.5 rounded-lg bg-[#EFF6FF] dark:bg-[#061124] border border-[#BFDBFE] dark:border-white/15 text-[10px] font-extrabold text-[#0F52BA] dark:text-blue-300 hover:bg-blue-100 transition-colors cursor-pointer"
+              >
+                {locale === 'ar' ? 'تعديل سريع' : 'Quick Edit'}
+              </button>
+            </div>
           </div>
         </div>
 
         {/* Card 2: 15-Day Obligations (Fixed & Variable) */}
         <div
+          id="kpi-obligations-card"
           data-testid="kpi-obligations"
           className="gl-glass-panel rounded-3xl p-5 flex flex-col justify-between gap-3 border border-[#FECACA]/80 dark:border-[#991B1B]/50"
         >
@@ -375,9 +418,23 @@ export function WorkspaceApp({
             </span>
           </div>
 
+          <p className="text-[11px] leading-relaxed text-[#334155] dark:text-slate-300 bg-[#FEF2F2]/70 dark:bg-[#2A0B12]/60 rounded-xl px-3 py-2 border border-[#FECACA]/60 dark:border-[#991B1B]/40">
+            {locale === 'ar'
+              ? forecast.rawDeficitOmr > 0
+                ? `لماذا يوجد عجز ${formatOmr(forecast.rawDeficitOmr)}؟ لأن التزامات الـ 15 يوماً تتجاوز الرصيد المتاح حالياً.`
+                : 'رصيدك الحالي يغطي كافة التزامات الـ 15 يوماً القادمة بالكامل.'
+              : forecast.rawDeficitOmr > 0
+              ? `Why a ${formatOmr(forecast.rawDeficitOmr)} gap? 15-day bills exceed current NBO balance.`
+              : 'Current balance fully covers all upcoming 15-day obligations.'}
+          </p>
+
           <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 space-y-1 text-[11px] font-bold">
             <div className="flex items-center justify-between">
-              <span className="text-[#334155] dark:text-slate-300">{t.zone1.fixedLabel}</span>
+              <span className="text-[#334155] dark:text-slate-300">
+                {locale === 'ar'
+                  ? `رواتب WPS (${companyRecord.employeeCount} موظف) وثوابت:`
+                  : `WPS (${companyRecord.employeeCount} staff) & Fixed:`}
+              </span>
               <span
                 data-testid="kpi-fixed-value"
                 dir="ltr"
@@ -386,21 +443,32 @@ export function WorkspaceApp({
                 {formatOmr(forecast.fixedOutflows15dOmr)}
               </span>
             </div>
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-[#334155] dark:text-slate-300">{t.zone1.variableLabel}</span>
-              <span
-                data-testid="kpi-variable-value"
-                dir="ltr"
-                className="font-mono text-[#0A192F] dark:text-white tabular-nums"
-              >
-                {formatOmr(forecast.variableOutflows15dOmr)}
-              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  data-testid="kpi-variable-value"
+                  dir="ltr"
+                  className="font-mono text-[#0A192F] dark:text-white tabular-nums"
+                >
+                  {formatOmr(forecast.variableOutflows15dOmr)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openQuickEdit('payroll_fixed')}
+                  data-testid="quick-edit-payroll-btn"
+                  className="px-2 py-0.5 rounded-lg bg-[#FEF2F2] dark:bg-[#061124] border border-[#FECACA] dark:border-white/15 text-[10px] font-extrabold text-[#D91E2A] dark:text-rose-300 hover:bg-rose-100 transition-colors cursor-pointer"
+                >
+                  {locale === 'ar' ? 'تعديل سريع' : 'Quick Edit'}
+                </button>
+              </div>
             </div>
           </div>
         </div>
 
         {/* Card 3: Client Receivables */}
         <div
+          id="kpi-receivables-card"
           data-testid="kpi-receivables"
           className="gl-glass-panel rounded-3xl p-5 flex flex-col justify-between gap-3 border border-[#A7F3D0] dark:border-[#047857]/50"
         >
@@ -435,28 +503,163 @@ export function WorkspaceApp({
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-bold text-[#334155] dark:text-slate-300">
+          <p className="text-[11px] leading-relaxed text-[#334155] dark:text-slate-300 bg-[#ECFDF5]/70 dark:bg-[#052E1F]/60 rounded-xl px-3 py-2 border border-[#A7F3D0]/70 dark:border-[#047857]/40">
+            {locale === 'ar'
+              ? `لماذا تمويلك مؤهل فوراً؟ لأن فواتير عملائك تغطي الجسر المطلوب بنسبة ${(proposal ? proposal.invoiceCoverageRatioPct : coverageRatioNum).toFixed(1)}% وتُسدده تلقائياً.`
+              : `Why instant approval? Client receivables back the bridge by ${(proposal ? proposal.invoiceCoverageRatioPct : coverageRatioNum).toFixed(1)}% with auto-sweep.`}
+          </p>
+
+          <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between text-[11px] font-bold text-[#334155] dark:text-slate-300 gap-2">
             <span>
               {locale === 'ar'
                 ? `${overdueReceivables.length} عملاء شركات متأخرين`
                 : `${overdueReceivables.length} overdue corporate clients`}
             </span>
-            <span className="font-mono text-[#008751] dark:text-emerald-300">NBO Links</span>
+            <button
+              type="button"
+              onClick={() => openQuickEdit('suppliers_receivables')}
+              data-testid="quick-edit-receivables-btn"
+              className="px-2 py-0.5 rounded-lg bg-[#ECFDF5] dark:bg-[#061124] border border-[#A7F3D0] dark:border-white/15 text-[10px] font-extrabold text-[#008751] dark:text-emerald-300 hover:bg-emerald-100 transition-colors cursor-pointer"
+            >
+              {locale === 'ar' ? 'تعديل سريع' : 'Quick Edit'}
+            </button>
           </div>
         </div>
       </section>
 
-      {/* ZONE 2: PROACTIVE AUTONOMOUS AGENT COMMAND CENTER */}
+      {/* CRYSTAL-CLEAR 3-STEP VISUAL PROGRESS TRACKER */}
+      <section
+        id="three-step-progress-tracker"
+        data-testid="three-step-progress-tracker"
+        aria-label={locale === 'ar' ? 'مؤشر مراحل خطة السيولة' : 'Liquidity Rescue 3-Step Progress'}
+        className="gl-glass-panel rounded-3xl p-4 sm:p-5 border border-[#BFDBFE] dark:border-[#1D4ED8]/40"
+      >
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {/* Phase 1 */}
+          <div
+            className={`rounded-2xl p-3.5 border transition-colors ${
+              isFullySecured
+                ? 'bg-[#ECFDF5] dark:bg-[#052E1F]/80 border-[#A7F3D0] dark:border-[#047857]/50'
+                : 'bg-[#FEF2F2] dark:bg-[#2A0B12]/75 border-[#FECACA] dark:border-[#991B1B]/50'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold mb-1">
+              <span className={isFullySecured ? 'text-[#008751] dark:text-emerald-300' : 'text-[#D91E2A] dark:text-rose-300'}>
+                {locale === 'ar' ? 'المرحلة 1: تحليل السيولة' : 'Stage 1: Liquidity Analysis'}
+              </span>
+              <CheckCircle2
+                className={`w-4 h-4 shrink-0 ${
+                  isFullySecured ? 'text-[#008751] dark:text-emerald-300' : 'text-[#D91E2A] dark:text-rose-300'
+                }`}
+              />
+            </div>
+            <div className="text-xs font-bold text-[#0A192F] dark:text-white">
+              {locale === 'ar'
+                ? isFullySecured
+                  ? 'تم تأمين التغطية بالكامل (0.000 OMR عجز)'
+                  : `تم رصد عجز ${formatOmr(forecast.rawDeficitOmr)}`
+                : isFullySecured
+                ? 'Full coverage secured (0.000 OMR gap)'
+                : `Detected ${formatOmr(forecast.rawDeficitOmr)} deficit`}
+            </div>
+          </div>
+
+          {/* Phase 2 */}
+          <div
+            className={`rounded-2xl p-3.5 border transition-colors ${
+              proposal !== null || activeWorkspace.collectionsDispatchedAt || activeWorkspace.suppliersRescheduledAt
+                ? 'bg-[#EFF6FF] dark:bg-[#0C2142] border-[#93C5FD] dark:border-[#1D4ED8]/60'
+                : 'bg-[#F4F7FB] dark:bg-[#061124] border-slate-200 dark:border-white/10'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold mb-1">
+              <span className="text-[#0F52BA] dark:text-blue-300">
+                {locale === 'ar' ? 'المرحلة 2: خطة الإنقاذ الجاهزة' : 'Stage 2: Rescue Plan Ready'}
+              </span>
+              <Sparkles className="w-4 h-4 text-[#0F52BA] dark:text-blue-300 shrink-0" />
+            </div>
+            <div className="text-xs font-bold text-[#0A192F] dark:text-white">
+              {locale === 'ar'
+                ? `تحصيل NBO + تأجيل موردين + جسر تمويل ${formatOmr(previewProposal.recommendedLoanOmr)}`
+                : `NBO Links + Supplier Shift + ${formatOmr(previewProposal.recommendedLoanOmr)} Bridge`}
+            </div>
+          </div>
+
+          {/* Phase 3 */}
+          <div
+            className={`rounded-2xl p-3.5 border transition-colors ${
+              proposal?.ownerStatus === 'EXECUTED' || hasAutoRepaid
+                ? 'bg-[#ECFDF5] dark:bg-[#052E1F]/80 border-[#A7F3D0] dark:border-[#047857]/50'
+                : proposal !== null
+                ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/50'
+                : 'bg-[#F4F7FB] dark:bg-[#061124] border-slate-200 dark:border-white/10'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold mb-1">
+              <span
+                className={
+                  proposal?.ownerStatus === 'EXECUTED' || hasAutoRepaid
+                    ? 'text-[#008751] dark:text-emerald-300'
+                    : 'text-[#0A192F] dark:text-slate-200'
+                }
+              >
+                {locale === 'ar' ? 'المرحلة 3: الإشراف البشري المزدوج' : 'Stage 3: Dual Human Oversight'}
+              </span>
+              <ShieldCheck
+                className={`w-4 h-4 shrink-0 ${
+                  proposal?.ownerStatus === 'EXECUTED' || hasAutoRepaid
+                    ? 'text-[#008751] dark:text-emerald-300'
+                    : 'text-[#0F52BA] dark:text-blue-300'
+                }`}
+              />
+            </div>
+            <div className="text-xs font-bold text-[#0A192F] dark:text-white">
+              {locale === 'ar'
+                ? hasAutoRepaid
+                  ? 'تم الصرف والاسترداد التلقائي بنجاح (0.000 OMR)'
+                  : proposal?.ownerStatus === 'EXECUTED'
+                  ? 'تم الاعتماد المزدوج وصرف التمويل الفوري'
+                  : proposal?.ownerStatus === 'APPROVED'
+                  ? 'تم توقيع المالك — بانتظار اعتماد موظف البنك'
+                  : proposal?.bankOfficerStatus === 'APPROVED'
+                  ? 'تم اعتماد موظف البنك — بانتظار توقيع المالك'
+                  : 'بانتظار الإشراف البشري المزدوج (المالك + موظف البنك)'
+                : hasAutoRepaid
+                ? 'Disbursed & Auto-Repaid (0.000 OMR remaining)'
+                : proposal?.ownerStatus === 'EXECUTED'
+                ? 'Dual Approved & Disbursed'
+                : proposal?.ownerStatus === 'APPROVED'
+                ? 'Owner Approved — Awaiting Bank Officer'
+                : proposal?.bankOfficerStatus === 'APPROVED'
+                ? 'Bank Approved — Awaiting SME Owner'
+                : 'Awaiting Dual Human Oversight (Owner + Bank Officer)'}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* LIQUIDITY & CASHFLOW CHARTS (15-DAY TRAJECTORY + EXPECTED SETTLEMENTS) */}
+      <LiquidityChartsPanel
+        locale={locale}
+        company={company}
+        items={items}
+        proposal={previewProposal}
+      />
+
+      {/* ZONE 2: PROACTIVE NOTIFICATION BANNER & UNIFIED RESCUE BUNDLE (ONE-CLICK APPROVE) */}
       <section
         id="zone-agent"
-        aria-label={t.zone2.autoResolveBtn}
-        className="gl-glass-panel rounded-[28px] p-5 sm:p-6 space-y-5"
+        aria-label={locale === 'ar' ? 'حزمة الإنقاذ الذاتية الموحدة' : 'Unified Autonomous Rescue Bundle'}
+        className="gl-glass-panel rounded-[28px] p-5 sm:p-6 space-y-5 scroll-mt-28"
       >
-        {/* Proactive Alert Banner + Prominent 1-Click Auto-Resolve CTA */}
+        {/* Live Agent Proactive Notification Banner + Single Master Approve CTA */}
         <div
-          className={`rounded-2xl p-4 sm:p-5 border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
+          id="unified-rescue-bundle-card"
+          className={`scroll-mt-28 rounded-2xl p-4 sm:p-5 border flex flex-col lg:flex-row lg:items-center justify-between gap-4 ${
             isFullySecured
               ? 'bg-[#ECFDF5] dark:bg-[#052E1F]/80 border-[#A7F3D0] dark:border-[#047857]/60'
+              : isBundleApproved
+              ? 'bg-[#EFF6FF] dark:bg-[#0C2142] border-[#93C5FD] dark:border-[#1D4ED8]/60'
               : 'bg-[#FEF2F2] dark:bg-[#2A0B12]/80 border-[#FECACA] dark:border-[#991B1B]/60'
           }`}
         >
@@ -465,59 +668,106 @@ export function WorkspaceApp({
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
                 isFullySecured
                   ? 'bg-[#D1FAE5] dark:bg-[#064E3B] text-[#008751] dark:text-emerald-300'
+                  : isBundleApproved
+                  ? 'bg-[#DBEAFE] dark:bg-[#1E3A8A] text-[#0F52BA] dark:text-blue-200'
                   : 'bg-[#FEE2E2] dark:bg-[#7F1D1D] text-[#D91E2A] dark:text-rose-200'
               }`}
             >
-              {isFullySecured ? (
+              {isFullySecured || isBundleApproved ? (
                 <CheckCircle2 className="w-5 h-5" />
               ) : (
                 <AlertTriangle className="w-5 h-5" />
               )}
             </span>
 
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div
                 data-testid="proactive-alert-banner"
                 className={`text-sm sm:text-base font-extrabold leading-snug ${
                   isFullySecured
                     ? 'text-[#008751] dark:text-emerald-300'
+                    : isBundleApproved
+                    ? 'text-[#0F52BA] dark:text-blue-200'
                     : 'text-[#D91E2A] dark:text-rose-200'
                 }`}
               >
                 {isFullySecured ? (
                   t.zone2.securedBanner
-                ) : (
+                ) : isBundleApproved ? (
+                  locale === 'ar'
+                    ? `✅ تم تفويض وتنفيذ حزمة الإنقاذ الموحدة — تم رفع ملف تمويل ${formatOmr(previewProposal.recommendedLoanOmr)} لبنك NBO بانتظار اعتماد موظف الائتمان.`
+                    : `✅ Rescue Bundle Executed — Submitted ${formatOmr(previewProposal.recommendedLoanOmr)} credit file to NBO Credit Officer for disbursement.`
+                ) : locale === 'ar' ? (
                   <>
-                    {t.zone2.deficitAlertPrefix}{' '}
+                    🔔 إشعار استباقي من الوكيل: تم رصد عجز سيولة بقيمة{' '}
                     <span dir="ltr" className="font-mono font-black inline-block">
                       {formatOmr(forecast.rawDeficitOmr)}
                     </span>{' '}
-                    {t.zone2.deficitAlertSuffix}
+                    قبل استحقاق رواتب WPS، وجهّز الوكيل حزمة الإنقاذ الكاملة بانتظار موافقتك الواحدة.
+                  </>
+                ) : (
+                  <>
+                    🔔 Proactive Agent Notification: Detected a{' '}
+                    <span dir="ltr" className="font-mono font-black inline-block">
+                      {formatOmr(forecast.rawDeficitOmr)}
+                    </span>{' '}
+                    WPS payroll gap and prepared the complete rescue bundle for your 1-click approval.
                   </>
                 )}
               </div>
 
-              {/* 3-Step Visual Progress Strip */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {t.zone2.steps.map((stepLabel, idx) => {
-                  const done = proposal !== null || (activeStepIdx !== null && idx <= activeStepIdx);
-                  const active = activeStepIdx === idx;
-                  return (
-                    <span
-                      key={stepLabel}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
-                        active
-                          ? 'bg-[#0F52BA] text-white'
-                          : done
-                          ? 'bg-[#008751]/15 text-[#008751] dark:text-emerald-300'
-                          : 'bg-white/80 dark:bg-[#0C1D3A] text-[#64748B] dark:text-slate-400'
-                      }`}
-                    >
-                      {done && <Check className="w-3 h-3 shrink-0" />}
-                      <span>{stepLabel}</span>
+              {/* Sequential Autonomous Execution Timeline (Active during & after Approve) */}
+              <div
+                data-testid="bundle-execution-timeline"
+                className="flex flex-wrap items-center gap-2 pt-0.5"
+              >
+                {[
+                  {
+                    step: 1,
+                    ar: '1. تم إرسال روابط NBO Pay للعملاء ✅',
+                    en: '1. NBO Pay links dispatched ✅',
+                    idleAr: '01 تحصيل NBO Pay (جاهز للتنفيذ الذاتي)',
+                    idleEn: '01 NBO Pay Links (Ready)',
+                    done: isBundleApproved || Boolean(activeWorkspace.collectionsDispatchedAt) || executionStep >= 1,
+                  },
+                  {
+                    step: 2,
+                    ar: '2. تم تأجيل دفعات الموردين ✅',
+                    en: '2. Suppliers shifted ✅',
+                    idleAr: '02 تأجيل الموردين 7 أيام (جاهز للتنفيذ الذاتي)',
+                    idleEn: '02 Supplier Shift 7d (Ready)',
+                    done: isBundleApproved || Boolean(activeWorkspace.suppliersRescheduledAt) || executionStep >= 2,
+                  },
+                  {
+                    step: 3,
+                    ar: '3. تم إرسال ملف التمويل مباشرة لبنك NBO / مُزن ✅',
+                    en: '3. Submitted to NBO / Muzn ✅',
+                    idleAr: '03 ملف التمويل للبنك (جاهز للتنفيذ الذاتي)',
+                    idleEn: '03 Bank Credit File (Ready)',
+                    done: isBundleApproved || executionStep >= 3,
+                  },
+                ].map((item) => (
+                  <span
+                    key={item.step}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all ${
+                      item.done
+                        ? 'bg-[#008751]/15 text-[#008751] dark:text-emerald-300 border border-[#A7F3D0]/60'
+                        : isExecutingBundle && executionStep === item.step
+                        ? 'bg-[#0F52BA] text-white'
+                        : 'bg-white/85 dark:bg-[#0C1D3A] text-[#334155] dark:text-slate-300 border border-slate-200/70 dark:border-white/10'
+                    }`}
+                  >
+                    <span>
+                      {item.done
+                        ? locale === 'ar'
+                          ? item.ar
+                          : item.en
+                        : locale === 'ar'
+                        ? item.idleAr
+                        : item.idleEn}
                     </span>
-                  );
-                })}
+                  </span>
+                ))}
               </div>
             </div>
           </div>
@@ -525,29 +775,60 @@ export function WorkspaceApp({
           <div id="auto-resolve-btn-wrap" className="shrink-0">
             <button
               type="button"
-              onClick={handleAutoResolve}
-              disabled={isRunning}
-              data-testid="auto-resolve-btn"
-              className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#0F52BA] hover:bg-[#0B4F9F] disabled:opacity-70 text-white text-xs sm:text-sm font-extrabold shadow-xl shadow-blue-900/25 whitespace-nowrap shrink-0 transition-all cursor-pointer"
+              onClick={handleApproveAndExecuteBundle}
+              disabled={isExecutingBundle || isBundleApproved || forecast.rawDeficitOmr === 0}
+              data-testid="approve-execute-all-btn"
+              className={`inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl text-xs sm:text-sm font-extrabold shadow-xl whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                isBundleApproved
+                  ? 'bg-[#008751] text-white shadow-emerald-900/20 opacity-90'
+                  : 'bg-[#0F52BA] hover:bg-[#0B4F9F] disabled:opacity-60 text-white shadow-blue-900/25'
+              }`}
             >
-              <Sparkles className={`w-4 h-4 shrink-0 ${isRunning ? 'animate-spin' : ''}`} />
-              <span>{isRunning ? t.zone2.autoResolvingBtn : t.zone2.autoResolveBtn}</span>
+              <Sparkles className={`w-4 h-4 shrink-0 ${isExecutingBundle ? 'animate-spin' : ''}`} />
+              <span>
+                {isExecutingBundle
+                  ? locale === 'ar'
+                    ? 'جاري التنفيذ الذاتي للحزمة...'
+                    : 'Executing Rescue Bundle...'
+                  : isBundleApproved
+                  ? locale === 'ar'
+                    ? 'تم التنفيذ الموحد وإرسال الطلب للبنك ✅'
+                    : 'Executed & Submitted to Bank ✅'
+                  : locale === 'ar'
+                  ? 'موافقة وتفويض الوكيل بالتنفيذ الفوري (Approve & Execute All)'
+                  : 'Approve & Execute Rescue Bundle'}
+              </span>
             </button>
           </div>
         </div>
 
-        {/* 3 Autonomous Action Cards */}
+        {/* 3 Read-Only Prepared Steps Inside Unified Bundle (Zero Fragmented Action Buttons) */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {/* Action Card 1: Automated Collections via NBO Links */}
-          <div className="rounded-3xl bg-white/92 dark:bg-[#0C1D3A]/92 border border-slate-200/80 dark:border-white/12 p-5 flex flex-col justify-between gap-4">
+          {/* Step 01: Smart Collections (Read-Only Bundle Component) */}
+          <div
+            id="collections-card-anchor"
+            data-testid="collections-card"
+            className="rounded-3xl bg-white/92 dark:bg-[#0C1D3A]/92 border border-slate-200/80 dark:border-white/12 p-5 flex flex-col justify-between gap-4"
+          >
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-extrabold text-[#0A192F] dark:text-white">
-                    {t.zone2.card1Title}
-                  </h3>
-                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
-                    {t.zone2.card1Sub}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] font-black px-2 py-0.5 rounded-md bg-[#EFF6FF] dark:bg-blue-950 text-[#0F52BA] dark:text-blue-300">
+                      01
+                    </span>
+                    <h3 className="text-sm font-extrabold text-[#0A192F] dark:text-white">
+                      {t.zone2.card1Title}
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-1">
+                    {activeWorkspace.collectionsDispatchedAt
+                      ? locale === 'ar'
+                        ? 'تم إرسال روابط NBO Pay تلقائياً ✅'
+                        : 'NBO Pay links dispatched ✅'
+                      : locale === 'ar'
+                      ? 'جاهز للتنفيذ الذاتي ضمن الحزمة'
+                      : 'Ready-to-Execute inside bundle'}
                   </p>
                 </div>
                 <span
@@ -558,7 +839,13 @@ export function WorkspaceApp({
                 </span>
               </div>
 
-              {/* 1-Click VIP Protection Toggle */}
+              <p className="text-[11px] leading-relaxed text-[#334155] dark:text-slate-300 bg-[#F4F7FB] dark:bg-[#061124] rounded-xl px-3 py-2 border border-slate-200/70 dark:border-white/10">
+                {locale === 'ar'
+                  ? 'لماذا نبدأ بالتحصيل الذكي؟ لأن سداد أي عميل عبر رابط NBO يقلص حاجة القرض فوراً مع حماية كبار العملاء (VIP).'
+                  : 'Why smart collections? Settling invoices via NBO links reduces loan need immediately while shielding VIP clients.'}
+              </p>
+
+              {/* 1-Click VIP Protection Policy Toggle */}
               <button
                 type="button"
                 role="switch"
@@ -584,14 +871,15 @@ export function WorkspaceApp({
                 </span>
               </button>
 
-              {/* Overdue Client List */}
-              <div className="space-y-2 max-h-60 overflow-y-auto pe-1">
+              <div className="space-y-2 max-h-64 overflow-y-auto scrollbar-none pe-1">
                 {previewProposal.collectionDrafts.map((draft) => {
                   const message = locale === 'ar' ? draft.messageAr : draft.messageEn;
+                  const sourceItem = items.find((i) => i.id === draft.itemId);
+                  const isEditingDate = editingSettlementId === draft.itemId;
                   return (
                     <div
                       key={draft.itemId}
-                      className="rounded-2xl p-3 bg-[#F4F7FB] dark:bg-[#061124] border border-slate-200/80 dark:border-white/10 space-y-1.5"
+                      className="rounded-2xl p-3 bg-[#F4F7FB] dark:bg-[#061124] border border-slate-200/80 dark:border-white/10 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-[#0A192F] dark:text-white truncate">
@@ -653,23 +941,132 @@ export function WorkspaceApp({
                           </button>
                         </div>
                       </div>
+
+                      {/* Expected Settlement Date Row */}
+                      <div className="pt-1.5 border-t border-slate-200/70 dark:border-white/10 flex flex-wrap items-center justify-between gap-1.5 text-[10.5px]">
+                        {isEditingDate ? (
+                          <div className="w-full flex items-center gap-1.5">
+                            <input
+                              type="date"
+                              value={settlementDateDraft}
+                              onChange={(e) => setSettlementDateDraft(e.target.value)}
+                              data-testid={`settlement-date-input-${draft.itemId}`}
+                              className="flex-1 min-w-0 rounded-lg px-2 py-1 bg-white dark:bg-[#0C1D3A] border border-[#0F52BA]/40 text-[10.5px] font-mono text-[#0A192F] dark:text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!settlementDateDraft) return;
+                                const parsedMs = new Date(`${settlementDateDraft}T00:00:00Z`).getTime();
+                                const todayIso = new Date().toISOString().slice(0, 10);
+                                const todayMs = new Date(`${todayIso}T00:00:00Z`).getTime();
+                                const days = Number.isFinite(parsedMs)
+                                  ? Math.max(0, Math.round((parsedMs - todayMs) / 86400000))
+                                  : 6;
+                                await onUpdateCompanyRecord({
+                                  updateReceivableSettlement: {
+                                    itemId: draft.itemId,
+                                    expectedSettlementDate: settlementDateDraft,
+                                    expectedDaysFromNow: days,
+                                  },
+                                });
+                                setEditingSettlementId(null);
+                              }}
+                              data-testid={`save-settlement-date-${draft.itemId}`}
+                              className="px-2.5 py-1 rounded-lg bg-[#008751] text-white text-[10px] font-extrabold cursor-pointer"
+                            >
+                              {locale === 'ar' ? 'حفظ' : 'Save'}
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <span
+                              className={`font-bold ${
+                                sourceItem?.expectedSettlementDate
+                                  ? 'text-[#008751] dark:text-emerald-300'
+                                  : 'text-amber-700 dark:text-amber-300'
+                              }`}
+                            >
+                              {sourceItem?.expectedSettlementDate
+                                ? locale === 'ar'
+                                  ? `توقع السداد: ${sourceItem.expectedSettlementDate} (+${sourceItem.expectedDaysFromNow ?? 0} يوم)`
+                                  : `Expected: ${sourceItem.expectedSettlementDate} (+${sourceItem.expectedDaysFromNow ?? 0}d)`
+                                : locale === 'ar'
+                                ? 'بدون تاريخ توقع سداد'
+                                : 'No expected date set'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSettlementId(draft.itemId);
+                                setSettlementDateDraft(
+                                  sourceItem?.expectedSettlementDate ||
+                                    new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10)
+                                );
+                              }}
+                              data-testid={`edit-settlement-btn-${draft.itemId}`}
+                              className="px-2 py-0.5 rounded-lg bg-white dark:bg-[#0C1D3A] border border-slate-200 dark:border-white/15 text-[10px] font-extrabold text-[#0F52BA] dark:text-blue-300 hover:border-[#0F52BA] cursor-pointer"
+                            >
+                              {sourceItem?.expectedSettlementDate
+                                ? locale === 'ar'
+                                  ? 'تعديل التاريخ'
+                                  : 'Edit Date'
+                                : locale === 'ar'
+                                ? '+ تاريخ توقع السداد'
+                                : '+ Expected Date'}
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
               </div>
             </div>
+
+            <div
+              data-testid="collections-sent-badge"
+              className={`rounded-xl px-3 py-2 text-[11px] font-extrabold text-center border ${
+                activeWorkspace.collectionsDispatchedAt
+                  ? 'bg-[#ECFDF5] dark:bg-[#052E1F] text-[#008751] dark:text-emerald-300 border-[#A7F3D0] dark:border-[#047857]/50'
+                  : 'bg-[#F4F7FB] dark:bg-[#061124] text-[#334155] dark:text-slate-300 border-slate-200/80 dark:border-white/10'
+              }`}
+            >
+              {activeWorkspace.collectionsDispatchedAt
+                ? locale === 'ar'
+                  ? 'تم إرسال روابط NBO Pay تلقائياً ✅'
+                  : 'NBO Pay Links Dispatched ✅'
+                : locale === 'ar'
+                ? 'جاهز للتنفيذ الذاتي عند الموافقة الموحدة'
+                : 'Ready for Autonomous Dispatch on Approve'}
+            </div>
           </div>
 
-          {/* Action Card 2: Smart Payables Optimization */}
-          <div className="rounded-3xl bg-white/92 dark:bg-[#0C1D3A]/92 border border-slate-200/80 dark:border-white/12 p-5 flex flex-col justify-between gap-4">
+          {/* Step 02: Smart Payables Optimization (Read-Only Bundle Component) */}
+          <div
+            id="payables-card-anchor"
+            data-testid="payables-card"
+            className="rounded-3xl bg-white/92 dark:bg-[#0C1D3A]/92 border border-slate-200/80 dark:border-white/12 p-5 flex flex-col justify-between gap-4"
+          >
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-extrabold text-[#0A192F] dark:text-white">
-                    {t.zone2.card2Title}
-                  </h3>
-                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
-                    {t.zone2.card2Sub}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] font-black px-2 py-0.5 rounded-md bg-[#ECFDF5] dark:bg-[#052E1F] text-[#008751] dark:text-emerald-300">
+                      02
+                    </span>
+                    <h3 className="text-sm font-extrabold text-[#0A192F] dark:text-white">
+                      {t.zone2.card2Title}
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-1">
+                    {activeWorkspace.suppliersRescheduledAt || proposal?.ownerStatus === 'EXECUTED'
+                      ? locale === 'ar'
+                        ? 'تم تأجيل الموردين تلقائياً ✅'
+                        : 'Suppliers Shifted ✅'
+                      : locale === 'ar'
+                      ? 'جاهز للتنفيذ الذاتي ضمن الحزمة'
+                      : 'Ready-to-Execute inside bundle'}
                   </p>
                 </div>
                 <span
@@ -680,8 +1077,10 @@ export function WorkspaceApp({
                 </span>
               </div>
 
-              <p className="text-xs text-[#334155] dark:text-slate-300 leading-relaxed">
-                {t.zone2.card2Desc}
+              <p className="text-[11px] text-[#334155] dark:text-slate-300 leading-relaxed bg-[#ECFDF5]/60 dark:bg-[#052E1F]/50 rounded-xl px-3 py-2 border border-[#A7F3D0]/70 dark:border-[#047857]/40">
+                {locale === 'ar'
+                  ? `لماذا نؤجل الموردين المرنين؟ لأن تأجيل ${formatOmr(previewProposal.rescheduledReliefOmr)} 7 أيام ضمن فترة السماح يوفر سيولة مجانية دون غرامات 0.000 OMR.`
+                  : t.zone2.card2Desc}
               </p>
 
               <div className="space-y-2">
@@ -724,20 +1123,39 @@ export function WorkspaceApp({
               </div>
             </div>
 
-            <div className="rounded-2xl p-3 bg-[#F4F7FB] dark:bg-[#061124] border border-slate-200/80 dark:border-white/10 flex items-center justify-between text-xs font-bold">
-              <span className="text-[#334155] dark:text-slate-300">
-                {locale === 'ar' ? 'العجز المتبقي للتمويل:' : 'Net Bridge Needed:'}
-              </span>
-              <span
-                dir="ltr"
-                className="font-mono font-black text-[#0F52BA] dark:text-blue-300 tabular-nums"
+            <div className="space-y-2">
+              <div className="rounded-2xl p-3 bg-[#F4F7FB] dark:bg-[#061124] border border-slate-200/80 dark:border-white/10 flex items-center justify-between text-xs font-bold">
+                <span className="text-[#334155] dark:text-slate-300">
+                  {locale === 'ar' ? 'العجز المتبقي للتمويل:' : 'Net Bridge Needed:'}
+                </span>
+                <span
+                  dir="ltr"
+                  className="font-mono font-black text-[#0F52BA] dark:text-blue-300 tabular-nums"
+                >
+                  {formatOmr(previewProposal.recommendedLoanOmr)}
+                </span>
+              </div>
+
+              <div
+                data-testid="suppliers-rescheduled-badge"
+                className={`rounded-xl px-3 py-2 text-[11px] font-extrabold text-center border ${
+                  activeWorkspace.suppliersRescheduledAt || proposal?.ownerStatus === 'EXECUTED'
+                    ? 'bg-[#ECFDF5] dark:bg-[#052E1F] text-[#008751] dark:text-emerald-300 border-[#A7F3D0] dark:border-[#047857]/50'
+                    : 'bg-[#F4F7FB] dark:bg-[#061124] text-[#334155] dark:text-slate-300 border-slate-200/80 dark:border-white/10'
+                }`}
               >
-                {formatOmr(previewProposal.recommendedLoanOmr)}
-              </span>
+                {activeWorkspace.suppliersRescheduledAt || proposal?.ownerStatus === 'EXECUTED'
+                  ? locale === 'ar'
+                    ? 'تم تأجيل الموردين بدون غرامات ✅'
+                    : 'Suppliers Shifted Penalty-Free ✅'
+                  : locale === 'ar'
+                  ? 'جاهز للتنفيذ الذاتي عند الموافقة الموحدة'
+                  : 'Ready for Autonomous Deferral on Approve'}
+              </div>
             </div>
           </div>
 
-          {/* Action Card 3: Bridge Financing Engineering */}
+          {/* Step 03: Bridge Financing Engineering (Read-Only Bundle Component + NBO/Muzn Mode Selector) */}
           <div
             id="bridge-card-anchor"
             className="rounded-3xl bg-white/92 dark:bg-[#0C1D3A]/92 border border-[#BFDBFE] dark:border-[#1D4ED8]/40 p-5 flex flex-col justify-between gap-4"
@@ -745,10 +1163,15 @@ export function WorkspaceApp({
             <div className="space-y-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-extrabold text-[#0A192F] dark:text-white">
-                    {t.zone2.card3Title}
-                  </h3>
-                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] font-black px-2 py-0.5 rounded-md bg-[#EFF6FF] dark:bg-blue-950 text-[#0F52BA] dark:text-blue-300">
+                      03
+                    </span>
+                    <h3 className="text-sm font-extrabold text-[#0A192F] dark:text-white">
+                      {t.zone2.card3Title}
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-[#64748B] dark:text-slate-400 mt-1">
                     {t.zone2.card3Sub}
                   </p>
                 </div>
@@ -812,12 +1235,38 @@ export function WorkspaceApp({
                 </div>
               </div>
 
+              <p className="text-[11px] leading-relaxed text-[#0F52BA] dark:text-blue-200 bg-[#EFF6FF]/80 dark:bg-[#0C2142] rounded-xl px-3 py-2 border border-[#BFDBFE] dark:border-[#1D4ED8]/40 font-bold">
+                {locale === 'ar'
+                  ? previewProposal.rescheduledReliefOmr > 0
+                    ? `لماذا نحتاج ${formatOmr(previewProposal.recommendedLoanOmr)} فقط؟ لأن الوكيل وفّر ${formatOmr(previewProposal.rescheduledReliefOmr)} بتأجيل الموردين المرنين دون غرامات.`
+                    : `لماذا نحتاج ${formatOmr(previewProposal.recommendedLoanOmr)}؟ لتأمين مسير الرواتب (WPS) حتى تحصيل فواتير العملاء.`
+                  : previewProposal.rescheduledReliefOmr > 0
+                  ? `Why only ${formatOmr(previewProposal.recommendedLoanOmr)}? The agent saved ${formatOmr(previewProposal.rescheduledReliefOmr)} by shifting flexible suppliers penalty-free.`
+                  : `Why ${formatOmr(previewProposal.recommendedLoanOmr)}? Safeguards WPS payroll until client invoices settle.`}
+              </p>
+
               <p
                 data-testid="bridge-credit-memo"
                 className="text-[11px] text-[#334155] dark:text-slate-300 leading-relaxed"
               >
                 {locale === 'ar' ? previewProposal.creditMemoAr : previewProposal.creditMemoEn}
               </p>
+            </div>
+
+            <div
+              className={`rounded-xl px-3 py-2 text-[11px] font-extrabold text-center border ${
+                isBundleApproved
+                  ? 'bg-[#ECFDF5] dark:bg-[#052E1F] text-[#008751] dark:text-emerald-300 border-[#A7F3D0] dark:border-[#047857]/50'
+                  : 'bg-[#EFF6FF] dark:bg-[#061124] text-[#0F52BA] dark:text-blue-300 border-[#BFDBFE] dark:border-white/10'
+              }`}
+            >
+              {isBundleApproved
+                ? locale === 'ar'
+                  ? 'تم إرسال ملف التمويل مباشرة لبنك NBO / مُزن ✅'
+                  : 'Credit Memo Submitted to NBO / Muzn ✅'
+                : locale === 'ar'
+                ? 'جاهز للإرسال الفوري لبنك NBO عند الموافقة الموحدة'
+                : 'Ready to Submit to NBO on Approve'}
             </div>
           </div>
         </div>
@@ -827,11 +1276,14 @@ export function WorkspaceApp({
       <section
         id="zone-oversight"
         aria-label={t.zone3.ownerTitle}
-        className="gl-glass-panel rounded-[28px] p-5 sm:p-6 space-y-5"
+        className="gl-glass-panel rounded-[28px] p-5 sm:p-6 space-y-5 scroll-mt-28"
       >
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Right in RTL: SME Owner Approval Box (#008751) */}
-          <div className="rounded-3xl p-5 bg-white/95 dark:bg-[#0C1D3A]/95 border border-[#A7F3D0] dark:border-[#047857]/50 flex flex-col justify-between gap-4">
+          <div
+            id="owner-approval-card"
+            className="rounded-3xl p-5 bg-white/95 dark:bg-[#0C1D3A]/95 border border-[#A7F3D0] dark:border-[#047857]/50 flex flex-col justify-between gap-4"
+          >
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
@@ -859,6 +1311,12 @@ export function WorkspaceApp({
               <p className="text-xs sm:text-sm text-[#334155] dark:text-slate-300 leading-relaxed">
                 {proposal ? t.zone3.ownerSummaryReady : t.zone3.ownerSummaryIdle}
               </p>
+
+              <p className="text-[11px] text-[#008751] dark:text-emerald-300 bg-[#ECFDF5]/70 dark:bg-[#052E1F]/50 rounded-xl px-3 py-2 border border-[#A7F3D0]/70 dark:border-[#047857]/40 font-bold">
+                {locale === 'ar'
+                  ? 'لماذا توقيعك مطلوب؟ لضمان عدم تأجيل أي مورد أو تفعيل تمويل إلا بموافقتك الصريحة.'
+                  : 'Why your sign-off? Ensures no supplier shift or financing executes without your explicit consent.'}
+              </p>
             </div>
 
             <button
@@ -878,7 +1336,10 @@ export function WorkspaceApp({
           </div>
 
           {/* Left in RTL: Bank Credit Officer Approval Box (#0F52BA) */}
-          <div className="rounded-3xl p-5 bg-white/95 dark:bg-[#0C1D3A]/95 border border-[#BFDBFE] dark:border-[#1D4ED8]/50 flex flex-col justify-between gap-4">
+          <div
+            id="bank-approval-card"
+            className="rounded-3xl p-5 bg-white/95 dark:bg-[#0C1D3A]/95 border border-[#BFDBFE] dark:border-[#1D4ED8]/50 flex flex-col justify-between gap-4"
+          >
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
@@ -913,6 +1374,12 @@ export function WorkspaceApp({
                 </span>
                 <span className="font-mono text-[11px]">{previewProposal.creditScoreBand}</span>
               </div>
+
+              <p className="text-[11px] text-[#334155] dark:text-slate-300 bg-[#F4F7FB] dark:bg-[#061124] rounded-xl px-3 py-2 border border-slate-200/70 dark:border-white/10 font-bold">
+                {locale === 'ar'
+                  ? `لماذا الاعتماد فوري؟ لأن الفواتير تغطي التمويل بنسبة ${previewProposal.invoiceCoverageRatioPct.toFixed(1)}% مع استرداد آلي من أول سداد عميل.`
+                  : `Why instant underwriting? Receivables cover the bridge by ${previewProposal.invoiceCoverageRatioPct.toFixed(1)}% with automated escrow sweep.`}
+              </p>
             </div>
 
             <button
@@ -985,7 +1452,7 @@ export function WorkspaceApp({
       <section
         id="zone-governance"
         aria-label={t.governance.drawerTitle}
-        className="gl-glass-panel rounded-[28px] overflow-hidden"
+        className="gl-glass-panel rounded-[28px] overflow-hidden scroll-mt-28"
       >
         <div className="p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <button
@@ -1094,7 +1561,7 @@ export function WorkspaceApp({
             </div>
 
             {/* Live Immutable SHA-256 Audit Ledger */}
-            <div className="space-y-2 max-h-80 overflow-y-auto pe-1">
+            <div className="space-y-2 max-h-80 overflow-y-auto scrollbar-none pe-1">
               {auditLogs.map((log) => {
                 const isExpanded = expandedAuditId === log.id;
                 return (
@@ -1162,6 +1629,15 @@ export function WorkspaceApp({
         isOpen={isSmartModalOpen}
         onClose={() => setIsSmartModalOpen(false)}
         onAddItem={onAddLedgerItem}
+      />
+
+      <QuickEditProfileModal
+        locale={locale}
+        isOpen={quickEditOpen}
+        initialSection={quickEditSection}
+        record={companyRecord}
+        onClose={() => setQuickEditOpen(false)}
+        onSavePatch={onUpdateCompanyRecord}
       />
 
       <AgentToastStack

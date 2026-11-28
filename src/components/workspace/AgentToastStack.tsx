@@ -65,10 +65,10 @@ export function AgentToastStack({
     <div
       aria-live="polite"
       aria-label={t.popoverTitle}
-      className="no-print fixed top-24 end-4 z-40 flex flex-col gap-2.5 w-[min(calc(100vw-2rem),22rem)] pointer-events-none"
+      className="no-print fixed bottom-4 start-4 sm:bottom-6 sm:start-6 z-40 flex flex-col gap-2 w-[min(calc(100vw-5.5rem),21rem)] pointer-events-none"
     >
       <AnimatePresence initial={false}>
-        {toasts.map((toast) => {
+        {toasts.slice(0, 1).map((toast) => {
           const style = getSeverityStyles(toast.severity);
           const Icon = style.Icon;
           return (

@@ -1,7 +1,8 @@
 import type { CompanyWorkspaceState } from '../types/seola';
+import { buildCompanyRecordFromWorkspace } from '../engine/companyRecordSync';
 
 export function createInitialWorkspaces(): Record<string, CompanyWorkspaceState> {
-  return {
+  const base: Record<string, CompanyWorkspaceState> = {
     'salem-contracting': {
       company: {
         id: 'salem-contracting',
@@ -37,6 +38,8 @@ export function createInitialWorkspaces(): Record<string, CompanyWorkspaceState>
           amountOmr: 3500.0,
           dueDate: '2026-11-18',
           daysFromNow: -10,
+          expectedSettlementDate: '2026-12-10',
+          expectedDaysFromNow: 12,
           status: 'OVERDUE',
           canDelayWithoutPenalty: false,
           nboPaymentLink: 'https://pay.nbo.om/sme/INV-SC-101',
@@ -51,6 +54,8 @@ export function createInitialWorkspaces(): Record<string, CompanyWorkspaceState>
           amountOmr: 1500.0,
           dueDate: '2026-11-22',
           daysFromNow: -6,
+          expectedSettlementDate: '2026-12-12',
+          expectedDaysFromNow: 14,
           status: 'OVERDUE',
           canDelayWithoutPenalty: false,
           nboPaymentLink: 'https://pay.nbo.om/sme/INV-SC-102',
@@ -151,6 +156,8 @@ export function createInitialWorkspaces(): Record<string, CompanyWorkspaceState>
           amountOmr: 5400.0,
           dueDate: '2026-11-20',
           daysFromNow: -8,
+          expectedSettlementDate: '2026-12-08',
+          expectedDaysFromNow: 10,
           status: 'OVERDUE',
           canDelayWithoutPenalty: false,
           nboPaymentLink: 'https://pay.nbo.om/sme/INV-BW-101',
@@ -214,4 +221,10 @@ export function createInitialWorkspaces(): Record<string, CompanyWorkspaceState>
       ],
     },
   };
+
+  for (const key of Object.keys(base)) {
+    base[key].companyRecord = buildCompanyRecordFromWorkspace(base[key]);
+  }
+  return base;
 }
+

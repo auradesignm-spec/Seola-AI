@@ -5,6 +5,7 @@ import type {
   AuthSession,
   CashflowItem,
   CompanyGuardrails,
+  CompanyRecordPatch,
   CompanyWorkspaceState,
   CopilotAction,
   Locale,
@@ -43,6 +44,10 @@ export default function App() {
   const [toasts, setToasts] = useState<AgentToastMessage[]>([]);
   const [liveMonitorEnabled, setLiveMonitorEnabled] = useState<boolean>(true);
   const [isOnboardingCopilotOpen, setIsOnboardingCopilotOpen] = useState<boolean>(false);
+  const [copilotPathTrigger, setCopilotPathTrigger] = useState<{
+    path: 'new_customer' | 'live_demo';
+    nonce: number;
+  } | null>(null);
   const [activeSpotlight, setActiveSpotlight] = useState<ActiveSpotlight | null>(null);
   const spotlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spotlightElRef = useRef<HTMLElement | null>(null);
@@ -70,10 +75,10 @@ export default function App() {
       id,
       timestamp: new Date().toISOString(),
     };
-    setToasts((prev) => [entry, ...prev].slice(0, 2));
+    setToasts((prev) => [entry, ...prev].slice(0, 1));
     setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
-    }, 5500);
+    }, 4000);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -146,13 +151,13 @@ export default function App() {
       const applyRing = () => {
         const target = document.getElementById(elementId);
         if (!target) return false;
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         target.classList.add('seola-spotlight-ring');
         spotlightElRef.current = target;
         setActiveSpotlight({ elementId, hint });
         spotlightTimerRef.current = setTimeout(() => {
           clearSpotlight();
-        }, 8000);
+        }, 6500);
         return true;
       };
 
@@ -301,6 +306,126 @@ export default function App() {
     }
   };
 
+  const handleExecuteServiceAction = async (
+    action: 'send_nbo_links' | 'reschedule_suppliers' | 'stage_bridge_loan'
+  ) => {
+    const res = await authedFetch(`/api/workspaces/${activeCompanyId}/service-action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
+    if (!res || !res.ok) return;
+    const data = await res.json();
+    if (data.workspace) {
+      const nextWs: CompanyWorkspaceState = data.workspace;
+      setWorkspaces((prev) => ({ ...prev, [activeCompanyId]: nextWs }));
+      if (action === 'send_nbo_links') {
+        pushToast({
+          severity: 'success',
+          titleAr: 'تم إرسال روابط سداد NBO ✅',
+          titleEn: 'NBO Payment Links Dispatched ✅',
+          bodyAr: 'تم إرسال تذكيرات وروابط السداد الفوري للعملاء المتأخرين مع استثناء VIP.',
+          bodyEn: 'Dispatched NBO Payment Links to overdue clients while protecting VIP accounts.',
+          targetTab: 'zone-agent',
+        });
+      } else if (action === 'reschedule_suppliers') {
+        pushToast({
+          severity: 'success',
+          titleAr: 'تم تأجيل الموردين بدون غرامات ✅',
+          titleEn: 'Suppliers Rescheduled Penalty-Free ✅',
+          bodyAr: 'تم ترحيل دفعات الموردين المرنة لمدة 7 أيام لتخفيف الضغط عن الرواتب.',
+          bodyEn: 'Flexible supplier payables deferred by 7 days without late fees.',
+          targetTab: 'zone-agent',
+        });
+      } else {
+        pushToast({
+          severity: 'warning',
+          titleAr: 'مقترح التمويل جاهز بالاعتماد المزدوج',
+          titleEn: 'Financing Proposal Staged for Dual Approval',
+          bodyAr: nextWs.proposal
+            ? `تم تجهيز طلب تمويل بقيمة ${formatOmr(nextWs.proposal.recommendedLoanOmr)} بانتظار توقيع المالك وموظف البنك.`
+            : 'تم تجهيز مقترح التمويل في بوابة الاعتماد المزدوج.',
+          bodyEn: nextWs.proposal
+            ? `Staged ${formatOmr(nextWs.proposal.recommendedLoanOmr)} facility awaiting owner & bank officer sign-off.`
+            : 'Staged financing facility awaiting dual oversight.',
+          targetTab: 'zone-oversight',
+        });
+      }
+    }
+  };
+
+  const handleUpdateCompanyRecord = async (patch: CompanyRecordPatch) => {
+    const prevWs = workspaces[activeCompanyId];
+    const wasVerified = Boolean(prevWs?.companyRecord?.isVerified);
+    const res = await authedFetch(`/api/workspaces/${activeCompanyId}/profile`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    if (!res || !res.ok) return;
+    const data = await res.json();
+    if (data.workspace) {
+      const nextWs: CompanyWorkspaceState = data.workspace;
+      setWorkspaces((prev) => ({ ...prev, [activeCompanyId]: nextWs }));
+      const isNowVerified = Boolean(nextWs.companyRecord?.isVerified) && !wasVerified;
+      const summary = computeAgentAlertSummary(nextWs);
+      if (isNowVerified && summary.hasLiquidityGap) {
+        pushToast({
+          severity: 'warning',
+          titleAr: 'تم توثيق الملف وتفعيل المراقبة الذاتية 🚨',
+          titleEn: 'Profile Verified & Autonomous Monitoring Active 🚨',
+          bodyAr: `رصد الوكيل عجزاً متوقعاً بقيمة \u2066-${formatOmr(summary.rawDeficitOmr)}\u2069 وجهّز حزمة الإنقاذ بانتظار موافقتك الواحدة.`,
+          bodyEn: `Agent detected a -${formatOmr(summary.rawDeficitOmr)} gap and staged the unified rescue bundle for your single approval.`,
+          targetTab: 'zone-agent',
+        });
+      } else if (isNowVerified) {
+        pushToast({
+          severity: 'success',
+          titleAr: 'تم توثيق ملف الشركة وتفعيل المراقبة ✅',
+          titleEn: 'Company Profile Verified & Monitoring Active ✅',
+          bodyAr: 'الوكيل يراقب التدفقات النقدية يومياً وسينبّهك تلقائياً عند أي عجز.',
+          bodyEn: 'Agent is monitoring daily cashflow and will alert you automatically on any deficit.',
+          targetTab: 'zone-agent',
+        });
+      } else {
+        pushToast({
+          severity: summary.hasLiquidityGap ? 'warning' : 'info',
+          titleAr: 'تم تحديث بيانات الشركة وإعادة الفحص',
+          titleEn: 'Company Profile Updated & Re-Scanned',
+          bodyAr: summary.hasLiquidityGap
+            ? `السيولة المتوقعة تظهر عجزاً \u2066-${formatOmr(summary.rawDeficitOmr)}\u2069 وحزمة الإنقاذ جاهزة.`
+            : 'تم تحديث الأرقام والسيولة ضمن النطاق الآمن.',
+          bodyEn: summary.hasLiquidityGap
+            ? `Updated projection shows a -${formatOmr(summary.rawDeficitOmr)} gap with rescue bundle ready.`
+            : 'Profile figures updated and liquidity remains healthy.',
+          targetTab: 'zone-agent',
+        });
+      }
+    }
+  };
+
+  const handleApproveBundle = async () => {
+    const res = await authedFetch(`/api/workspaces/${activeCompanyId}/approve-bundle`, {
+      method: 'POST',
+    });
+    if (!res || !res.ok) return;
+    const data = await res.json();
+    if (data.workspace) {
+      const nextWs: CompanyWorkspaceState = data.workspace;
+      setWorkspaces((prev) => ({ ...prev, [activeCompanyId]: nextWs }));
+      pushToast({
+        severity: 'success',
+        titleAr: '✅ تم تنفيذ حزمة الإنقاذ ورفع الطلب لبنك NBO',
+        titleEn: '✅ Rescue Bundle Executed & Submitted to NBO',
+        bodyAr: nextWs.proposal
+          ? `تم إرسال روابط NBO Pay وتأجيل الموردين ورفع ملف التمويل (\u2066${formatOmr(nextWs.proposal.recommendedLoanOmr)}\u2069) لموظف الائتمان.`
+          : 'تم تنفيذ كافة خطوات حزمة الإنقاذ الموحدة بنجاح.',
+        bodyEn: nextWs.proposal
+          ? `Dispatched NBO Pay links, shifted suppliers, and submitted ${formatOmr(nextWs.proposal.recommendedLoanOmr)} credit memo to NBO Officer.`
+          : 'Unified rescue bundle steps executed successfully.',
+        targetTab: 'zone-oversight',
+      });
+    }
+  };
+
   const handleApprove = async (role: 'owner' | 'bank_officer') => {
     const res = await authedFetch(`/api/workspaces/${activeCompanyId}/approve`, {
       method: 'POST',
@@ -358,6 +483,33 @@ export default function App() {
         targetTab: 'zone-governance',
       });
     }
+  };
+
+  const handleSimulateRepaymentFromCopilot = async () => {
+    const ws = workspaces[activeCompanyId];
+    if (!ws) return;
+    const unpaidReceivables = ws.items.filter(
+      (item) => item.type === 'RECEIVABLE' && item.status !== 'PAID'
+    );
+    const target =
+      unpaidReceivables.find(
+        (item) => item.status === 'OVERDUE' && item.amountOmr >= ws.company.activeLoanOmr
+      ) ||
+      unpaidReceivables.find((item) => item.status === 'OVERDUE') ||
+      unpaidReceivables[0];
+
+    if (!target) {
+      pushToast({
+        severity: 'info',
+        titleAr: 'جميع الفواتير مسددة',
+        titleEn: 'All Client Invoices Settled',
+        bodyAr: 'لا توجد فواتير عملاء مفتوحة لتنفيذ السداد التلقائي حالياً.',
+        bodyEn: 'There are currently no open receivable invoices to reconcile.',
+      });
+      return;
+    }
+
+    await handleSimulatePayment(target.id);
   };
 
   const handleUpdateGuardrails = async (patch: Partial<CompanyGuardrails>) => {
@@ -490,7 +642,10 @@ export default function App() {
           const res = await fetch('/api/auth/login', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ mode: 'dual', identifier: action.autoLoginCr }),
+            body: JSON.stringify({
+              mode: action.autoLoginMode || 'dual',
+              identifier: action.autoLoginCr,
+            }),
           });
           if (res.ok) {
             const data = await res.json();
@@ -513,11 +668,8 @@ export default function App() {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              nameAr: action.autoRegisterCompany.nameAr,
-              nameEn: action.autoRegisterCompany.nameEn,
-              crNumber: action.autoRegisterCompany.crNumber,
+              ...action.autoRegisterCompany,
               ownerEmail: `finance@${action.autoRegisterCompany.crNumber}.om`,
-              openingBalanceOmr: action.autoRegisterCompany.openingBalanceOmr,
               pin: '2040',
             }),
           });
@@ -612,6 +764,10 @@ export default function App() {
           locale={locale}
           onAuthenticated={handleAuthenticated}
           onOpenOnboardingCopilot={() => setIsOnboardingCopilotOpen(true)}
+          onStartCopilotPath={(path) => {
+            setIsOnboardingCopilotOpen(false);
+            setCopilotPathTrigger({ path, nonce: Date.now() });
+          }}
         />
       )}
 
@@ -629,6 +785,8 @@ export default function App() {
           }}
           onChangeTab={setActiveTab}
           onRunAgent={handleRunAgent}
+          onApproveBundle={handleApproveBundle}
+          onUpdateCompanyRecord={handleUpdateCompanyRecord}
           onSyncCoreFeed={handleSyncCoreFeed}
           onApprove={handleApprove}
           onSimulatePayment={handleSimulatePayment}
@@ -652,7 +810,25 @@ export default function App() {
           view={view}
           session={session}
           activeWorkspace={workspaces[activeCompanyId]}
+          externalPathRequest={copilotPathTrigger}
           onExecuteAction={handleExecuteCopilotAction}
+          onAddCashflowItem={handleAddLedgerItem}
+          onUpdateCompanyRecord={handleUpdateCompanyRecord}
+          onApproveBundle={handleApproveBundle}
+          onExecuteAgentAction={async (kind) => {
+            if (kind === 'run_auto_resolve') {
+              await handleRunAgent();
+            } else {
+              await handleExecuteServiceAction(kind);
+            }
+          }}
+          onApproveRole={handleApprove}
+          onSimulateRepayment={handleSimulateRepaymentFromCopilot}
+          onSwitchFinancingMode={async (islamicMuznMode) => {
+            await handleApplyQuickChip({ islamicMuznMode });
+          }}
+          onOpenGovernance={() => setActiveTab('zone-governance')}
+          onTriggerProactiveAlert={pushToast}
           onTriggerSpotlight={triggerSpotlight}
         />
       )}

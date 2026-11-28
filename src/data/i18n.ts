@@ -269,7 +269,7 @@ export const copy = {
         ownerTitle: 'صاحب الشركة (SME Owner Oversight)',
         ownerSummaryReady:
           'خطة الإنقاذ جاهزة: تأجيل الالتزامات المرنة وتجهيز رسائل التحصيل مع جسر سيولة قصير الأجل يحمي مسير الرواتب.',
-        ownerSummaryIdle: 'اضغط "تشغيل الحل المؤتمت الآن" لتوليد ملخص التنفيذ وصرف الجسر التمويلي.',
+        ownerSummaryIdle: 'اضغط "موافقة وتفويض الوكيل بالتنفيذ الفوري" أعلاه لتنفيذ الحزمة ورفع الطلب لبنك NBO.',
         ownerApproveBtn: 'موافقة صاحب الشركة (Owner Approve)',
         ownerApprovedBadge: 'تمت موافقة صاحب الشركة',
         bankTitle: 'موظف ائتمان البنك (NBO / Muzn Credit Officer)',
@@ -579,7 +579,7 @@ export const copy = {
         ownerTitle: 'SME Owner Oversight',
         ownerSummaryReady:
           'Rescue plan ready: variable bills shifted penalty-free, client NBO reminders drafted, and short bridge facility staged to safeguard WPS payroll.',
-        ownerSummaryIdle: 'Click "Auto-Resolve Liquidity Now" above to stage your action summary and financing request.',
+        ownerSummaryIdle: 'Click "Approve & Execute Rescue Bundle" above to execute the bundle and submit to NBO.',
         ownerApproveBtn: 'Owner Approve',
         ownerApprovedBadge: 'Owner Approved',
         bankTitle: 'NBO / Muzn Credit Officer',

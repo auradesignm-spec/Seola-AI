@@ -233,7 +233,7 @@ export function InstantOnboardingCopilotModal({
         </div>
 
         {/* Messages */}
-        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3">
+        <div className="relative z-10 flex-1 min-h-0 overflow-y-auto overflow-x-hidden scrollbar-none px-3.5 py-3 space-y-3">
           {messages.map((msg, msgIndex) => {
             const isUser = msg.sender === 'user';
             const isLatestMessage = msgIndex === messages.length - 1;
